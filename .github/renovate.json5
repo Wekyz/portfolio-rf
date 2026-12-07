@@ -60,8 +60,8 @@
       ],
     },
     {
-      // Dépendances exécutées en production (fonctions de api/ : Upstash) :
-      // regroupées, mais relues à la main.
+      // Dépendances exécutées en production (aucune depuis décembre 2026, les
+      // fonctions de api/ n'utilisent que Node) : regroupées, relues à la main.
       matchDepTypes: ['dependencies'],
       matchUpdateTypes: ['minor', 'patch'],
       groupName: 'dépendances de production',

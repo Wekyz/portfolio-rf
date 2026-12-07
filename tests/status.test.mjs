@@ -47,11 +47,12 @@ test('avec REDEPLOY_TOKEN, seul le bon en-tête passe', () => {
   }
 });
 
-test('readStatus le dit franchement quand Upstash est absent', async () => {
-  // Les tests tournent sans variables Upstash : c'est aussi l'état d'un
-  // déploiement mal configuré, et la page d'administration doit alors afficher
-  // « rien n'est compté » plutôt qu'un tableau de zéros rassurant.
+test('readStatus dit depuis quand les compteurs tournent', async () => {
+  // Les compteurs vivent en mémoire et repartent de zéro au redémarrage : la
+  // page d'administration doit l'afficher plutôt qu'un tableau de zéros
+  // rassurant.
   const s = await readStatus();
-  assert.equal(s.upstash, false);
-  assert.match(s.note, /UPSTASH/);
+  assert.ok(!Number.isNaN(Date.parse(s.since)), 'date de démarrage lisible');
+  assert.equal(typeof s.sent, 'number');
+  assert.deepEqual(s.failedMessages, []);
 });

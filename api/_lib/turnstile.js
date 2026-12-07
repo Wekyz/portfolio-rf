@@ -16,7 +16,7 @@
  * └──────────────────────────────────────────────────────────────────────┘
  *
  * À n'activer que si les compteurs d'abus (voir _lib/limiter.js, clés
- * `abuse:AAAA-MM:*` dans Upstash) montrent du spam réellement reçu. Le
+ * `abuse:AAAA-MM:*`, lisibles dans /admin/redeploy.html) montrent du spam reçu. Le
  * honeypot et le jeton horodaté signé arrêtent déjà les scripts génériques.
  */
 const VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';

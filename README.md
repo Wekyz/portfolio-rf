@@ -189,9 +189,7 @@ serveur (le Manager n'a pas de réglage pour ça ; le déploiement ne touche
 jamais ce fichier, `chmod 600`) : `RESEND_API_KEY`, `CONTACT_EMAIL`,
 `RESEND_FROM`, `SITE_DOMAIN`, `GITHUB_DEPLOY_TOKEN`,
 **`REDEPLOY_TOKEN`** (32 caractères minimum, sinon l'administration reste
-fermée ; 5 essais ratés par heure et par IP). Rate limiting du formulaire et du bouton de
-redéploiement (optionnel, hors service depuis octobre 2026) :
-`UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN`.
+fermée ; 5 essais ratés par heure et par IP).
 Signature du jeton anti-bot du formulaire (recommandé) : `FORM_SECRET` - à
 défaut, la clé se dérive de `RESEND_API_KEY`, de toute façon nécessaire pour
 que le formulaire fonctionne (voir `api/_lib/form-token.js`).
@@ -228,21 +226,25 @@ majeure se fait dans le Manager et dans le dépôt en même temps.
 Trois couches, de la plus discrète à la plus visible :
 
 1. **Honeypot** + **jeton horodaté signé** côté serveur (`api/_lib/form-token.js`).
-2. **Limitation de débit** Upstash, 5 envois / 10 min par IP. Optionnelle : sans
-   `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN`, elle est désactivée et
-   la fonction l'écrit dans ses journaux (console « Exécution » du site dans
-   le Manager) - rien ne le disait auparavant.
+2. **Limitation de débit** en mémoire dans le processus Node du serveur
+   (`api/_lib/limiter.js`, `api/_lib/store.js`), 5 envois / 10 min par IP,
+   toujours active, sans service externe. Upstash (société américaine) a été
+   retiré en décembre 2026 : depuis Infomaniak, un seul processus sert tout le
+   site, une Map suffit. Tout repart de zéro au redémarrage du site.
 3. **Cloudflare Turnstile**, *désactivé par défaut*. S'active en définissant
    `PUBLIC_TURNSTILE_SITE_KEY` et `TURNSTILE_SECRET_KEY` : le widget, le domaine
    dans la CSP et le paragraphe de confidentialité apparaissent alors seuls.
    À n'activer qu'au vu des compteurs (ci-dessous). **Turnstile transmet
    l'adresse IP du visiteur à Cloudflare**, ce que le site évite partout
-   ailleurs - c'est un arbitrage, pas une évidence.
+   ailleurs - c'est un arbitrage, pas une évidence. Écarté en décembre 2026
+   pour cette raison : si le spam augmente, la piste retenue est ALTCHA
+   (preuve de travail auto-hébergée, sans cookie ni service tiers).
 
-Chaque rejet incrémente un compteur mensuel dans Upstash, sous
+Chaque rejet incrémente un compteur mensuel en mémoire, sous
 `abuse:AAAA-MM:<motif>` (`honeypot`, `rate-limit`, `too-fast`, `bad-token`,
 `token-reused`, `too-long`, `invalid-fields`, `captcha-*`, `bad-origin`,
-`suspect`), conservé 400 jours. Sans ça, aucune trace ne permettait de savoir
+`suspect`), lisible dans `/admin/redeploy.html` et remis à zéro au
+redémarrage du site. Sans ça, aucune trace ne permettait de savoir
 si le dispositif était surdimensionné ou déjà dépassé.
 
 Le jeton du formulaire ne sert qu'une fois (rendu si l'envoi échoue). Les
@@ -302,7 +304,7 @@ ou d'une passation.
 | Namecheap | Domaine `roxane-foare.com` et DNS, **enregistré jusqu'au 13 mars 2027**. Transfert vers **Gandi** prévu avant cette date, en reprenant tous les enregistrements DNS (A/AAAA vers Infomaniak, MX, SPF, DKIM Resend) | à compléter | à compléter |
 | Vimeo | Vidéos (privées, limitées au domaine), lecteur, vignettes, oEmbed au build | à compléter | à compléter |
 | Resend | Envoi des messages du formulaire (DKIM sur `send.`) | à compléter | à compléter |
-| Upstash Redis | Limitation de débit, compteurs, jetons à usage unique, messages en échec | à compléter | Gratuit (limite de commandes) |
+| Upstash Redis | Plus utilisé depuis décembre 2026 (remplacé par un magasin en mémoire). Base à supprimer si elle existe encore | à compléter | Gratuit |
 | Cloudflare Turnstile | Captcha du formulaire | à compléter | Gratuit |
 | Cloudflare Workers | Relais OAuth du CMS (`sveltia-cms-auth.wekyz.workers.dev`) | Wekyz | à compléter |
 | unpkg, jsDelivr | Script, traductions et polices du CMS (CDN publics, sans compte) | - | - |

@@ -23,10 +23,6 @@
     "test:a11y": "playwright test a11y",
     "validate:html": "html-validate \"dist/**/*.html\""
   },
-  "dependencies": {
-    "@upstash/ratelimit": "^2.0.8",
-    "@upstash/redis": "^1.38.4"
-  },
   "devDependencies": {
     "@astrojs/check": "^0.9.10",
     "@axe-core/playwright": "^4.13.0",

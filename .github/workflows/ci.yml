@@ -270,7 +270,7 @@ jobs:
         run: npm ci
 
       # Bloquant, mais seulement pour ce qui s'exécute en production : les
-      # fonctions de api/ (Upstash). Astro et la chaîne de build sont en
+      # fonctions de api/ (aucune dépendance en décembre 2026). Astro et la chaîne de build sont en
       # devDependencies, ils ne sont jamais servis. Avant, tout l'audit était
       # non bloquant et neuf alertes sont passées inaperçues des semaines.
       - name: Audit (production, bloquant)

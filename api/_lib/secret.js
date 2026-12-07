@@ -20,7 +20,7 @@ export const MIN_SECRET_LENGTH = 32;
 /**
  * Échecs d'authentification : 5 par heure et par IP. Le limiteur des
  * endpoints n'intervenait qu'APRÈS une authentification réussie : une
- * tentative refusée répondait 401 sans passer par Upstash, et la phrase
+ * tentative refusée répondait 401 sans passer par le limiteur, et la phrase
  * secrète pouvait être essayée sans limite. Or /api/status renvoie les
  * messages en échec, donc des noms, adresses et contenus de visiteurs.
  */
@@ -73,17 +73,15 @@ export function checkAdminToken(req) {
  */
 export async function guardAdmin(req, reason) {
   const ip = clientIp(req);
-  if (failures) {
-    const { remaining } = await failures.getRemaining(ip);
-    if (remaining <= 0) {
-      countRejection(`${reason}-locked`);
-      return 'locked';
-    }
+  const { remaining } = await failures.getRemaining(ip);
+  if (remaining <= 0) {
+    countRejection(`${reason}-locked`);
+    return 'locked';
   }
   const auth = checkAdminToken(req);
   if (auth === 'denied') {
     countRejection(reason);
-    if (failures) await failures.limit(ip);
+    await failures.limit(ip);
   }
   return auth;
 }

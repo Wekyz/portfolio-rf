@@ -1,7 +1,7 @@
 /**
  * État du dispositif antispam et des incidents.
  *
- * Les compteurs d'abus (`abuse:AAAA-MM:*`) tournaient dans Upstash depuis un
+ * Les compteurs d'abus (`abuse:AAAA-MM:*`) tournaient (alors dans Upstash) depuis un
  * mois sans qu'aucun endroit ne permette de les consulter : ils avaient été
  * construits pour répondre à une question - « faut-il un captcha ? » - à
  * laquelle on a fini par répondre sans les regarder. Même chose pour les
@@ -38,10 +38,8 @@ export default async function handler(req, res) {
     return res.status(401).json({ error: 'Phrase secrète invalide.' });
   }
 
-  if (ratelimit) {
-    const { success } = await ratelimit.limit(clientIp(req));
-    if (!success) return res.status(429).json({ error: 'Trop de requêtes.' });
-  }
+  const { success } = await ratelimit.limit(clientIp(req));
+  if (!success) return res.status(429).json({ error: 'Trop de requêtes.' });
 
   // Ces données contiennent des adresses e-mail de visiteurs : jamais de
   // cache, ni côté navigateur ni côté intermédiaire.

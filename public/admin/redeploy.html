@@ -65,7 +65,7 @@
     <button id="btn" type="button">Lancer un redéploiement</button>
     <p id="status" role="status" aria-live="polite"></p>
 
-    <!-- Les compteurs antispam tournaient dans Upstash sans qu'aucun endroit
+    <!-- Les compteurs antispam tournaient (alors dans Upstash) sans qu'aucun endroit
          ne permette de les lire, et les incidents d'envoi n'existaient nulle
          part. Même phrase secrète que le bouton ci-dessus : elle est déjà
          saisie, en redemander une autre n'aurait servi à rien. -->
@@ -157,12 +157,9 @@
     };
 
     function rendre(d) {
-      if (!d.upstash) {
-        panelBody.innerHTML = '<p class="none">' + esc(d.note) + '</p>';
-        panel.hidden = false;
-        return;
-      }
-      let html = '<dl><dt>Messages envoyés</dt><dd>' + d.sent + '</dd>';
+      // Les compteurs vivent en mémoire : un redémarrage du site les remet à
+      // zéro, et un zéro ne doit pas passer pour un mois sans spam.
+      let html = '<p class="none">Compté depuis le redémarrage du site, le ' + esc(quand(d.since)) + '.</p><dl><dt>Messages envoyés</dt><dd>' + d.sent + '</dd>';
       const motifs = Object.entries(d.rejections);
       for (const [k, n] of motifs) html += '<dt>' + esc(LIBELLES[k] || k) + '</dt><dd>' + n + '</dd>';
       html += '</dl>';

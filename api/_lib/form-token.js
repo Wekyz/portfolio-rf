@@ -16,8 +16,8 @@
  * FORM_SECRET reste préférable : une clé de signature et une clé d'API ne
  * devraient pas partager la même origine.
  */
-import { createHmac, timingSafeEqual } from 'node:crypto';
-import { redis as sharedRedis } from './limiter.js';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { store as sharedStore } from './store.js';
 
 const MIN_AGE_MS = 3_000;
 const MAX_AGE_MS = 2 * 60 * 60 * 1000; // 2 h : au-delà, l'onglet a dormi
@@ -27,12 +27,18 @@ function signingKey() {
   return raw ? createHmac('sha256', 'rf-form-token').update(raw).digest() : null;
 }
 
-/** `<horodatage>.<signature>` ou null si aucune clé n'est disponible. */
+/**
+ * `<horodatage>-<nonce>.<signature>` ou null si aucune clé n'est disponible.
+ *
+ * Le nonce distingue deux jetons émis dans la même milliseconde : sans lui,
+ * ils seraient identiques, et le verrou d'usage unique refuserait l'envoi du
+ * second visiteur.
+ */
 export function issueToken(now = Date.now()) {
   const key = signingKey();
   if (!key) return null;
-  const ts = String(now);
-  return `${ts}.${createHmac('sha256', key).update(ts).digest('base64url')}`;
+  const payload = `${now}-${randomBytes(9).toString('base64url')}`;
+  return `${payload}.${createHmac('sha256', key).update(payload).digest('base64url')}`;
 }
 
 /**
@@ -47,11 +53,15 @@ export function verifyToken(token, now = Date.now()) {
 
   const dot = token.indexOf('.');
   if (dot < 1) return 'invalid';
-  const ts = token.slice(0, dot);
+  const payload = token.slice(0, dot);
   const sig = token.slice(dot + 1);
-  if (!/^\d{1,15}$/.test(ts)) return 'invalid';
+  // Nonce facultatif : les jetons sans nonce, émis avant décembre 2026,
+  // restent valables le temps de leur durée de vie.
+  const match = /^(\d{1,15})(?:-[A-Za-z0-9_-]{1,32})?$/.exec(payload);
+  if (!match) return 'invalid';
+  const ts = match[1];
 
-  const expected = createHmac('sha256', key).update(ts).digest('base64url');
+  const expected = createHmac('sha256', key).update(payload).digest('base64url');
   const a = Buffer.from(sig);
   const b = Buffer.from(expected);
   if (a.length !== b.length || !timingSafeEqual(a, b)) return 'invalid';
@@ -69,17 +79,17 @@ export function verifyToken(token, now = Date.now()) {
  * désactivé, ce verrou tient seul.
  *
  * La signature est marquée « consommée » (SET NX, durée de vie égale à celle
- * du jeton) au moment où l'envoi est accepté. Sans Upstash, rien n'est
- * vérifié : comme pour le limiteur, un formulaire qui fonctionne vaut mieux
- * qu'un formulaire bloqué.
+ * du jeton) au moment où l'envoi est accepté, dans le magasin en mémoire
+ * (store.js). Un redémarrage du site oublie les jetons consommés : un jeton
+ * déjà utilisé redevient valable pour le temps qui lui reste, au plus 2 h.
  *
  * @returns {Promise<boolean>} false si le jeton a déjà servi
  */
-export async function consumeToken(token, redis = sharedRedis) {
-  if (!redis || typeof token !== 'string') return true;
+export async function consumeToken(token, store = sharedStore) {
+  if (typeof token !== 'string') return true;
   const sig = token.slice(token.indexOf('.') + 1);
   try {
-    const first = await redis.set(`formtoken:${sig}`, 1, { nx: true, ex: MAX_AGE_MS / 1000 });
+    const first = await store.set(`formtoken:${sig}`, 1, { nx: true, ex: MAX_AGE_MS / 1000 });
     return first !== null;
   } catch {
     return true;
@@ -87,7 +97,7 @@ export async function consumeToken(token, redis = sharedRedis) {
 }
 
 /** Rend un jeton réutilisable quand l'envoi a échoué : le visiteur réessaie. */
-export async function releaseToken(token, redis = sharedRedis) {
-  if (!redis || typeof token !== 'string') return;
-  await redis.del(`formtoken:${token.slice(token.indexOf('.') + 1)}`).catch(() => {});
+export async function releaseToken(token, store = sharedStore) {
+  if (typeof token !== 'string') return;
+  await store.del(`formtoken:${token.slice(token.indexOf('.') + 1)}`).catch(() => {});
 }
