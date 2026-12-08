@@ -30,8 +30,6 @@
  *   GITHUB_DEPLOY_TOKEN       OBLIGATOIRE - jeton GitHub à grain fin, limité
  *                              au dépôt, permission « Actions : lecture et
  *                              écriture ».
- *   UPSTASH_REDIS_REST_URL    rate-limiting (voir api/contact.js) - optionnel
- *   UPSTASH_REDIS_REST_TOKEN  idem
  */
 import { guardAdmin, MIN_SECRET_LENGTH } from './_lib/secret.js';
 import { createLimiter, clientIp, countRejection } from './_lib/limiter.js';
@@ -60,12 +58,10 @@ export default async function handler(req, res) {
 
   // Le rate-limit reste une défense de second rideau : il n'empêche pas un
   // secret volé d'être utilisé, mais il borne les dégâts.
-  if (ratelimit) {
-    const { success } = await ratelimit.limit(clientIp(req));
-    if (!success) {
-      countRejection('redeploy-rate-limit');
-      return res.status(429).json({ error: 'Trop de tentatives, réessayez dans quelques minutes.' });
-    }
+  const { success } = await ratelimit.limit(clientIp(req));
+  if (!success) {
+    countRejection('redeploy-rate-limit');
+    return res.status(429).json({ error: 'Trop de tentatives, réessayez dans quelques minutes.' });
   }
 
   const request = buildRequest(process.env);

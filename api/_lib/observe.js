@@ -12,8 +12,9 @@
  *
  *  1. `console.error` préfixé `[rf-error]`, donc filtrable dans les journaux
  *     du site (console « Exécution » du Manager Infomaniak).
- *  2. Compteurs et derniers incidents dans Upstash, déjà en place pour la
- *     limitation de débit, et lisibles depuis /api/status.
+ *  2. Compteurs et derniers incidents dans le magasin en mémoire du serveur
+ *     (store.js), lisibles depuis /api/status. Ils repartent de zéro à
+ *     chaque redémarrage du site.
  *  3. Une alerte immédiate si ALERT_WEBHOOK_URL est définie (voir
  *     `sendAlert`) : sans elle, un envoi en échec n'était visible que si
  *     quelqu'un pensait à ouvrir /admin/redeploy.html.
@@ -21,11 +22,12 @@
  * ── Données personnelles ───────────────────────────────────────────────
  * `stashFailedMessage` ne conserve un message QUE si son envoi a échoué -
  * c'est-à-dire exactement quand le canal normal l'a perdu. Un envoi réussi
- * n'est pas dupliqué ici : il est déjà chez Resend et dans la boîte. La
- * conservation est bornée à 90 jours par un TTL, et la politique de
- * confidentialité le mentionne.
+ * n'est pas dupliqué ici : il est déjà chez Resend et dans la boîte. Il reste
+ * dans la mémoire du serveur, effacé au redémarrage du site et au plus tard
+ * au bout de 90 jours, et la politique de confidentialité le mentionne.
  */
-import { redis, incrWithTtl } from './limiter.js';
+import { incrWithTtl } from './limiter.js';
+import { store } from './store.js';
 
 const MOIS = () => new Date().toISOString().slice(0, 7);
 /** Assez pour voir une panne en cours, trop peu pour constituer un journal. */
@@ -34,29 +36,25 @@ const MAX_MESSAGES = 50;
 const TTL_MESSAGES = 90 * 24 * 3600;
 
 /**
- * Consigne un incident. Volontairement silencieux si Upstash est absent ou
- * refuse : un dispositif d'observation ne doit jamais faire échouer la requête
- * qu'il observe.
+ * Consigne un incident. Volontairement silencieux en cas d'échec : un
+ * dispositif d'observation ne doit jamais faire échouer la requête qu'il
+ * observe.
  *
  * @param {string} kind  motif court et stable, ex. 'resend-http' ou 'resend-network'
  * @param {string} [detail]  complément non sensible (code HTTP, message d'erreur)
  */
 export function reportError(kind, detail = '') {
-  // Toujours dans les journaux, même sans Upstash.
+  // Toujours dans les journaux, qui survivent à un redémarrage.
   console.error(`[rf-error] ${kind}${detail ? ` : ${detail}` : ''}`);
   const at = new Date().toISOString();
-  const tasks = [sendAlert(kind, detail)];
-  if (redis) {
-    tasks.push(
-      incrWithTtl(`errors:${MOIS()}:${kind}`),
-      redis.lpush('errors:last', JSON.stringify({ at, kind, detail: String(detail).slice(0, 200) })),
-      redis.ltrim('errors:last', 0, MAX_INCIDENTS - 1)
-    );
-  }
+  const tasks = [
+    sendAlert(kind, detail),
+    incrWithTtl(`errors:${MOIS()}:${kind}`),
+    store.lpush('errors:last', JSON.stringify({ at, kind, detail: String(detail).slice(0, 200) })),
+    store.ltrim('errors:last', 0, MAX_INCIDENTS - 1),
+  ];
   // Promesse renvoyée pour que l'appelant puisse l'attendre avant de
-  // répondre : sur une plateforme serverless, la fonction peut être gelée
-  // dès la réponse envoyée, et l'alerte partirait alors... à la prochaine
-  // invocation. Elle ne rejette jamais.
+  // répondre, et savoir l'alerte partie. Elle ne rejette jamais.
   return Promise.all(tasks).then(
     () => undefined,
     () => undefined
@@ -86,10 +84,8 @@ const ALERT_COOLDOWN = 600;
 export async function sendAlert(kind, detail = '', deps = {}) {
   const url = deps.url ?? process.env.ALERT_WEBHOOK_URL;
   if (!url) return false;
-  if (redis) {
-    const first = await redis.set(`alert:${kind}`, 1, { nx: true, ex: ALERT_COOLDOWN }).catch(() => 'OK');
-    if (first === null) return false;
-  }
+  const first = await store.set(`alert:${kind}`, 1, { nx: true, ex: ALERT_COOLDOWN }).catch(() => 'OK');
+  if (first === null) return false;
   const text = `Portfolio Roxane Foare : incident "${kind}"${detail ? ` (${String(detail).slice(0, 200)})` : ''}. Détails et messages en attente : https://roxane-foare.com/admin/redeploy.html`;
   const host = (() => {
     try {
@@ -115,7 +111,6 @@ export async function sendAlert(kind, detail = '', deps = {}) {
 
 /** Compteur mensuel des envois acceptés, pour donner une base de comparaison. */
 export function countSent() {
-  if (!redis) return;
   incrWithTtl(`sent:${MOIS()}`);
 }
 
@@ -124,7 +119,6 @@ export function countSent() {
  * simplement perdu. Le visiteur, lui, voit une erreur et peut réessayer.
  */
 export function stashFailedMessage({ firstName, lastName, email, message }) {
-  if (!redis) return;
   const entry = JSON.stringify({
     at: new Date().toISOString(),
     name: `${firstName} ${lastName}`.trim().slice(0, 120),
@@ -132,13 +126,13 @@ export function stashFailedMessage({ firstName, lastName, email, message }) {
     message: String(message || '').slice(0, 2000),
   });
   Promise.all([
-    redis.lpush('messages:failed', entry),
-    redis.ltrim('messages:failed', 0, MAX_MESSAGES - 1),
-    redis.expire('messages:failed', TTL_MESSAGES),
+    store.lpush('messages:failed', entry),
+    store.ltrim('messages:failed', 0, MAX_MESSAGES - 1),
+    store.expire('messages:failed', TTL_MESSAGES),
   ]).catch(() => {});
 }
 
-/** Analyse en JSON les entrées d'une liste Upstash, en ignorant les illisibles. */
+/** Analyse en JSON les entrées d'une liste, en ignorant les illisibles. */
 const parseList = (rows) =>
   (rows || [])
     .map((r) => {
@@ -156,9 +150,6 @@ const parseList = (rows) =>
  * c'est `countRejection` et `reportError` qui les écrivent.
  */
 export async function readStatus() {
-  if (!redis) {
-    return { upstash: false, note: 'UPSTASH_REDIS_REST_URL/_TOKEN absentes : rien n’est compté.' };
-  }
   const mois = MOIS();
   const motifs = [
     'rate-limit',
@@ -181,10 +172,10 @@ export async function readStatus() {
   ];
 
   const [sent, rejets, incidents, echecs] = await Promise.all([
-    redis.get(`sent:${mois}`),
-    Promise.all(motifs.map((m) => redis.get(`abuse:${mois}:${m}`))),
-    redis.lrange('errors:last', 0, MAX_INCIDENTS - 1),
-    redis.lrange('messages:failed', 0, MAX_MESSAGES - 1),
+    store.get(`sent:${mois}`),
+    Promise.all(motifs.map((m) => store.get(`abuse:${mois}:${m}`))),
+    store.lrange('errors:last', 0, MAX_INCIDENTS - 1),
+    store.lrange('messages:failed', 0, MAX_MESSAGES - 1),
   ]);
 
   const rejections = {};
@@ -194,7 +185,9 @@ export async function readStatus() {
   });
 
   return {
-    upstash: true,
+    // Les compteurs ne remontent pas avant le dernier redémarrage du site :
+    // la page d'administration l'affiche, pour qu'un zéro ne rassure pas à tort.
+    since: store.startedAt,
     month: mois,
     sent: Number(sent || 0),
     rejections,

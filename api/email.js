@@ -15,12 +15,10 @@ import { createLimiter, clientIp } from './_lib/limiter.js';
 const ratelimit = createLimiter('email', 60, '10 m');
 
 export default async function handler(req, res) {
-  if (ratelimit) {
-    const { success } = await ratelimit.limit(clientIp(req));
-    if (!success) {
-      res.status(429).setHeader('Content-Type', 'text/plain; charset=utf-8');
-      return res.send('Trop de requêtes.');
-    }
+  const { success } = await ratelimit.limit(clientIp(req));
+  if (!success) {
+    res.status(429).setHeader('Content-Type', 'text/plain; charset=utf-8');
+    return res.send('Trop de requêtes.');
   }
 
   const email = process.env.CONTACT_EMAIL;

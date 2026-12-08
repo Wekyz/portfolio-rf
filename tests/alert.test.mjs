@@ -40,8 +40,17 @@ test('Discord et Slack reçoivent le JSON qu’ils attendent', async () => {
   assert.ok(JSON.parse(discord.appels[0].init.body).content.includes('config-missing'));
 
   const slack = fauxFetch();
-  await sendAlert('config-missing', '', { url: 'https://hooks.slack.com/services/x', fetchImpl: slack.fetchImpl });
-  assert.ok(JSON.parse(slack.appels[0].init.body).text.includes('config-missing'));
+  // Motif différent : le même motif dans les 10 minutes serait retenu.
+  await sendAlert('resend-network', '', { url: 'https://hooks.slack.com/services/x', fetchImpl: slack.fetchImpl });
+  assert.ok(JSON.parse(slack.appels[0].init.body).text.includes('resend-network'));
+});
+
+test('une panne qui se répète n’envoie qu’une alerte par motif toutes les 10 minutes', async () => {
+  const ntfy = fauxFetch();
+  const opts = { url: 'https://ntfy.sh/x', fetchImpl: ntfy.fetchImpl };
+  assert.equal(await sendAlert('panne-repetee', '502', opts), true);
+  assert.equal(await sendAlert('panne-repetee', '502', opts), false);
+  assert.equal(ntfy.appels.length, 1);
 });
 
 test('un webhook en panne ne fait pas échouer le signalement', async () => {

@@ -55,3 +55,6 @@ env.local
 
 # Lighthouse CI : rapports locaux (voir lighthouserc.cjs)
 .lighthouseci/
+
+# Relevés de maintenance et d'audit : ils contiennent des constats de sécurité
+audits/

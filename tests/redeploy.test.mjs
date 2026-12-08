@@ -29,10 +29,18 @@ function mockRes() {
   };
 }
 
-/** Requête POST authentifiée, sauf indication contraire. */
+/**
+ * Requête POST authentifiée, sauf indication contraire. Chaque requête vient
+ * d'une adresse différente : le limiteur en mémoire (3 par 10 min, verrou
+ * après 5 échecs par heure) est toujours actif.
+ */
+let derniereIp = 0;
 const post = (token = SECRET) => ({
   method: 'POST',
-  headers: token === null ? {} : { 'x-redeploy-token': token },
+  headers: {
+    'x-forwarded-for': `198.51.100.${++derniereIp}`,
+    ...(token === null ? {} : { 'x-redeploy-token': token }),
+  },
 });
 
 /** Exécute le handler avec un environnement et un fetch maîtrisés. */
@@ -56,7 +64,7 @@ async function run(req, { secret = SECRET, token = GH_TOKEN, fetchImpl } = {}) {
 }
 
 test('refuse les méthodes autres que POST', async () => {
-  const { res } = await run({ method: 'GET', headers: {} });
+  const { res } = await run({ method: 'GET', headers: { 'x-forwarded-for': '198.51.100.250' } });
   assert.equal(res.statusCode, 405);
 });
 

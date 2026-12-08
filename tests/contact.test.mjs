@@ -8,7 +8,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import handler, { allowedOrigin } from '../api/contact.js';
-import { issueToken } from '../api/_lib/form-token.js';
+import { createHmac } from 'node:crypto';
+import { issueToken, verifyToken } from '../api/_lib/form-token.js';
 
 // Clé de signature explicite, posée avant toute fabrication de jeton : sans
 // elle, issueToken() se rabat sur RESEND_API_KEY, dont la présence dépend de
@@ -20,6 +21,17 @@ process.env.FORM_SECRET = 'cle-de-signature-de-test';
  * 3 secondes. La clé de signature se dérive de RESEND_API_KEY quand
  * FORM_SECRET n'est pas définie, d'où la nécessité de la poser avant.
  */
+/**
+ * Le limiteur est en mémoire et toujours actif (5 envois / 10 min par IP) :
+ * chaque requête de test vient donc d'une adresse différente, sauf dans le
+ * test qui vérifie justement la limite.
+ */
+let derniereIp = 0;
+function autreIp() {
+  derniereIp += 1;
+  return { 'x-forwarded-for': `198.51.100.${derniereIp % 250}, 10.0.0.${Math.floor(derniereIp / 250)}` };
+}
+
 function validToken() {
   return issueToken(Date.now() - 10_000);
 }
@@ -41,7 +53,7 @@ function mockRes() {
 
 test('refuse les méthodes autres que POST', async () => {
   const res = mockRes();
-  await handler({ method: 'GET', headers: {} }, res);
+  await handler({ method: 'GET', headers: autreIp() }, res);
   assert.equal(res.statusCode, 405);
 });
 
@@ -57,7 +69,7 @@ test('honeypot rempli : répond 200 sans appeler Resend', async () => {
     await handler(
       {
         method: 'POST',
-        headers: {},
+        headers: autreIp(),
         body: JSON.stringify({
           'first-name': 'Test',
           'last-name': 'Bot',
@@ -77,7 +89,7 @@ test('honeypot rempli : répond 200 sans appeler Resend', async () => {
 
 test('champs requis manquants : répond 400', async () => {
   const res = mockRes();
-  await handler({ method: 'POST', headers: {}, body: JSON.stringify({}) }, res);
+  await handler({ method: 'POST', headers: autreIp(), body: JSON.stringify({}) }, res);
   assert.equal(res.statusCode, 400);
 });
 
@@ -86,7 +98,7 @@ test('email invalide : répond 400', async () => {
   await handler(
     {
       method: 'POST',
-      headers: {},
+      headers: autreIp(),
       body: JSON.stringify({
         'first-name': 'Jane',
         'last-name': 'Doe',
@@ -116,7 +128,7 @@ test('soumission valide : tente l\'envoi via Resend', async () => {
     await handler(
       {
         method: 'POST',
-        headers: {},
+        headers: autreIp(),
         body: JSON.stringify({
           'first-name': 'Jane',
           'last-name': 'Doe',
@@ -144,7 +156,7 @@ test('service email non configuré : répond 500', async () => {
   await handler(
     {
       method: 'POST',
-      headers: {},
+      headers: autreIp(),
       body: JSON.stringify({
         'first-name': 'Jane',
         'last-name': 'Doe',
@@ -166,7 +178,7 @@ test('service email non configuré : répond 500', async () => {
 function valid(extra = {}) {
   return {
     method: 'POST',
-    headers: {},
+    headers: autreIp(),
     body: JSON.stringify({
       'first-name': 'Jane',
       'last-name': 'Doe',
@@ -246,7 +258,7 @@ test('sans jeton : refusé, le contrôle ne dépend plus du navigateur', async (
     await handler(
       {
         method: 'POST',
-        headers: {},
+        headers: autreIp(),
         body: JSON.stringify({
           'first-name': 'Bot',
           'last-name': 'Net',
@@ -331,4 +343,32 @@ test('un message suspect part quand même, marqué dans le sujet et le texte', a
 test('un message ordinaire n’est pas marqué', async () => {
   const { sent } = await withResend(valid());
   assert.doesNotMatch(sent.subject, /suspect/);
+});
+
+test('au-delà de 5 envois en 10 minutes depuis la même adresse : refusé en 429', async () => {
+  const headers = { 'x-forwarded-for': '203.0.113.9' };
+  const codes = [];
+  for (let i = 0; i < 6; i++) {
+    const res = mockRes();
+    // Corps vide : la requête est refusée plus loin (400), mais le crédit est
+    // consommé avant toute validation, comme pour un robot.
+    await handler({ method: 'POST', headers, body: '{}' }, res);
+    codes.push(res.statusCode);
+  }
+  assert.deepEqual(codes, [400, 400, 400, 400, 400, 429]);
+});
+
+test('deux jetons émis dans la même milliseconde sont distincts', () => {
+  // Sans nonce, ils étaient identiques et le verrou d'usage unique refusait
+  // l'envoi du second visiteur.
+  const t = Date.now();
+  assert.notEqual(issueToken(t), issueToken(t));
+  assert.equal(verifyToken(issueToken(t - 10_000)), 'ok');
+});
+
+test('un jeton sans nonce, émis avant la mise à jour, reste valable', () => {
+  const key = createHmac('sha256', 'rf-form-token').update(process.env.FORM_SECRET).digest();
+  const ts = String(Date.now() - 10_000);
+  const ancien = `${ts}.${createHmac('sha256', key).update(ts).digest('base64url')}`;
+  assert.equal(verifyToken(ancien), 'ok');
 });

@@ -6,8 +6,6 @@
  *   RESEND_API_KEY            clé API Resend
  *   CONTACT_EMAIL             adresse de destination (boîte de Roxane)
  *   RESEND_FROM               expéditeur vérifié, ex. "Portfolio <noreply@roxane-foare.com>"
- *   UPSTASH_REDIS_REST_URL    rate-limiting (voir ci-dessous) - optionnel
- *   UPSTASH_REDIS_REST_TOKEN  idem
  *   ALERT_WEBHOOK_URL         alerte immédiate en cas d'échec - optionnel,
  *                             voir sendAlert dans _lib/observe.js
  *
@@ -19,13 +17,8 @@
  * Jusqu'ici il jetait la réponse et affichait « Erreur - réessayez » pour cinq
  * causes distinctes, dont « votre adresse e-mail est invalide ».
  *
- * Rate limiting (anti-spam) : 5 envois / 10 min par IP, via Upstash Redis
- * (@upstash/ratelimit). Nécessite une base Redis Upstash : compte
- * upstash.com (offre gratuite), puis copier les 2 valeurs "REST URL" et
- * "REST TOKEN" de la base dans le .env du serveur.
- * Tant que ces variables ne sont pas définies, le rate limiting est
- * simplement désactivé (le formulaire continue de fonctionner normalement,
- * protégé par le honeypot + délai anti-bot déjà en place côté client).
+ * Limitation de débit (anti-spam) : 5 envois / 10 min par IP, en mémoire dans
+ * le processus du serveur (voir _lib/limiter.js), sans service externe.
  */
 import { createLimiter, clientIp, countRejection } from './_lib/limiter.js';
 import { verifyToken, consumeToken, releaseToken } from './_lib/form-token.js';
@@ -74,12 +67,10 @@ export default async function handler(req, res) {
     return res.status(403).json({ code: 'bad-origin', error: 'Origine non autorisée.' });
   }
 
-  if (ratelimit) {
-    const { success } = await ratelimit.limit(clientIp(req));
-    if (!success) {
-      countRejection('rate-limit');
-      return res.status(429).json({ code: 'rate-limit', error: 'Trop de tentatives, réessayez plus tard.' });
-    }
+  const { success } = await ratelimit.limit(clientIp(req));
+  if (!success) {
+    countRejection('rate-limit');
+    return res.status(429).json({ code: 'rate-limit', error: 'Trop de tentatives, réessayez plus tard.' });
   }
 
   let body = req.body;

@@ -20,13 +20,11 @@ export default async function handler(req, res) {
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
-  if (ratelimit) {
-    const { success } = await ratelimit.limit(clientIp(req));
-    // 429 sans jeton : app.js retombe sur son propre décompte et l'envoi part
-    // quand même. Un visiteur légitime derrière une IP partagée ne doit pas se
-    // retrouver bloqué par une protection de volume.
-    if (!success) return res.status(429).json({ error: 'Trop de requêtes.' });
-  }
+  const { success } = await ratelimit.limit(clientIp(req));
+  // 429 sans jeton : app.js retombe sur son propre décompte et l'envoi part
+  // quand même. Un visiteur légitime derrière une IP partagée ne doit pas se
+  // retrouver bloqué par une protection de volume.
+  if (!success) return res.status(429).json({ error: 'Trop de requêtes.' });
 
   const token = issueToken();
   // `no-store` : un jeton mis en cache par un intermédiaire perdrait tout son
